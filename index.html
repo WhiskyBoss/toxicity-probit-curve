@@ -1,0 +1,156 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>毒性 Probit 曲線 Toxicity Probit Curve</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0f1720;color:#e8eef4}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(22px,5vw,36px)}h1 span{color:#ffb454;font-size:.55em;display:block;letter-spacing:.08em}
+.sub{color:#a9b8c6;line-height:1.6}.warn{background:#3a2410;border:1px solid #ffb454;border-radius:10px;padding:10px 14px;margin:12px 0;color:#ffd9a0}
+main{max-width:1100px;margin:auto;padding:12px 16px 30px;display:grid;grid-template-columns:320px 1fr;gap:16px}@media(max-width:760px){main{grid-template-columns:1fr}}
+.card{background:#182431;border:1px solid #2a3b4d;border-radius:14px;padding:16px}label{display:block;margin:14px 0 4px;color:#c6d4e2;font-size:14px}
+input[type=range],select{width:100%}select{background:#0f1720;color:#fff;padding:9px;border-radius:8px;border:1px solid #3a4f66}
+button{background:#ffb454;border:0;padding:11px 16px;border-radius:9px;font-weight:700;cursor:pointer;width:100%;margin-top:16px}
+canvas{width:100%;height:auto;background:#0b121a;border-radius:10px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+.stat{background:#0f1b27;border-radius:10px;padding:10px}.stat b{display:block;font-size:20px;color:#ffb454}.stat span{font-size:12px;color:#9fb2c4}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th,td{padding:7px 5px;border-bottom:1px solid #2a3b4d;text-align:right}th:first-child,td:first-child{text-align:left}
+footer{max-width:1100px;margin:auto;padding:18px 16px 34px;color:#8fa3b6;font-size:13px;line-height:1.7}.note{font-size:13px;color:#a9b8c6;line-height:1.65}
+</style></head><body>
+<header><h1>毒性 Probit 曲線<span>TOXICITY PROBIT CURVE · 示意毒物 · 教學模型</span></h1>
+<p class="sub">以 probit／logit 廣義線性模型（IRLS／Newton 擬合二元反應）從劑量–死亡率資料估計 LD<sub>50</sub>、斜率與外推不確定性，並比較三個示意物種的敏感度。</p>
+<div class="warn">⚠️ 非醫療建議：本頁僅使用完全虛構的「示意毒物」與合成資料作教學示範，不含任何真實毒物名稱、劑量或實驗數據，不可用於毒理或臨床判斷。</div></header>
+<main>
+<section class="card"><h2>合成實驗設定</h2>
+<label>連結函數</label><select id="link"><option value="probit">Probit（常態 CDF Φ）</option><option value="logit">Logit（邏輯函數）</option></select>
+<label>物種（圖中顯示）</label><select id="species"><option value="0">物種甲（敏感）</option><option value="1">物種乙（中間）</option><option value="2">物種丙（耐受）</option></select>
+<label>真實 LD<sub>50</sub> 基準（mg/kg，示意）：<b id="ld50v"></b></label><input type="range" id="ld50" min="1" max="200" step="1" value="30">
+<label>真實斜率（每 log<sub>10</sub> 劑量）：<b id="slopev"></b></label><input type="range" id="slope" min="1" max="8" step="0.25" value="3.5">
+<label>每劑量組樣本數：<b id="nv"></b></label><input type="range" id="n" min="5" max="100" step="5" value="30">
+<label>隨機種子：<b id="seedv"></b></label><input type="range" id="seed" min="1" max="99" step="1" value="7">
+<button id="run">重新產生資料並擬合</button>
+<p class="note">三物種真實 LD<sub>50</sub> 為基準的 0.5×、1×、2.5×，斜率略有差異；每組 8 個等比劑量。擬合採 Fisher scoring（IRLS），標準誤由 Fisher 資訊矩陣反矩陣、LD<sub>p</sub> 信賴區間以 delta method 計算。陰影為 95% 預測帶——在資料範圍外（外推）明顯變寬。</p>
+</section>
+<section class="card"><canvas id="cv" width="720" height="440"></canvas>
+<div class="stats">
+<div class="stat"><span>估計 LD50 (mg/kg)</span><b id="sLD50">–</b></div>
+<div class="stat"><span>LD50 95% CI</span><b id="sCI" style="font-size:15px">–</b></div>
+<div class="stat"><span>估計斜率 b</span><b id="sSlope">–</b></div>
+<div class="stat"><span>LD10 / LD90</span><b id="sLD1090" style="font-size:15px">–</b></div>
+<div class="stat"><span>偏差 Deviance (df=6)</span><b id="sDev">–</b></div>
+<div class="stat"><span>相對敏感度（對乙）</span><b id="sRel">–</b></div>
+</div>
+<h3>三物種比較（同一連結函數各自擬合）</h3><div id="tbl"></div>
+<p class="note" id="interp"></p></section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之示意／教學模型，資料全為合成虛構，非醫療建議，亦非真實毒理學評估。Probit 模型假設個體耐受量呈對數常態分布；LD<sub>50</sub> 僅為族群中位數，不代表「安全劑量」，低劑量外推對模型形式極為敏感。</footer>
+<script>
+"use strict";
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function normPdf(x){return Math.exp(-x*x/2)/Math.sqrt(2*Math.PI)}
+function normCdf(x){var t=1/(1+0.2316419*Math.abs(x)),d=normPdf(x),p=d*t*(0.319381530+t*(-0.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));return x>=0?1-p:p}
+function normInv(p){ // Acklam
+ var a=[-3.969683028665376e1,2.209460984245205e2,-2.759285984469534e2,1.383577518672690e2,-3.066479806614716e1,2.506628277459239e0],
+ b=[-5.447609879822406e1,1.615858368580409e2,-1.556989798598866e2,6.680131188771972e1,-1.328068155288572e1],
+ c=[-7.784894002430293e-3,-3.223964580411365e-1,-2.400758277161838e0,-2.549732539343734e0,4.374664141464968e0,2.938163982698783e0],
+ d=[7.784695709041462e-3,3.224671290700398e-1,2.445134137142996e0,3.754408661907416e0],pl=0.02425,q,r;
+ if(p<pl){q=Math.sqrt(-2*Math.log(p));return(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1)}
+ if(p<=1-pl){q=p-0.5;r=q*q;return(((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q/(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1)}
+ q=Math.sqrt(-2*Math.log(1-p));return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1)}
+function linkInv(eta,link){return link==="logit"?1/(1+Math.exp(-eta)):normCdf(eta)}
+function linkDeriv(eta,link){if(link==="logit"){var p=linkInv(eta,link);return p*(1-p)}return normPdf(eta)}
+function etaFor(p,link){return link==="logit"?Math.log(p/(1-p)):normInv(p)}
+// data: [{dose,n,y}] fit p=linkInv(a+b*log10(dose)) by Fisher scoring
+function logLik(data,link,a,b){var ll=0;for(var i=0;i<data.length;i++){var d=data[i],
+ p=Math.min(1-1e-12,Math.max(1e-12,linkInv(a+b*Math.log10(d.dose),link)));
+ ll+=d.y*Math.log(p)+(d.n-d.y)*Math.log(1-p);}return ll}
+function fitGLM(data,link){
+ var a=0,b=1,cov=null,iter=0;
+ for(iter=0;iter<200;iter++){
+  var g0=0,g1=0,h00=0,h01=0,h11=0;
+  for(var i=0;i<data.length;i++){var d=data[i],x=Math.log10(d.dose),eta=a+b*x,p=Math.min(1-1e-10,Math.max(1e-10,linkInv(eta,link))),dp=linkDeriv(eta,link);
+   var w=d.n*dp*dp/(p*(1-p)),res=(d.y-d.n*p)*dp/(p*(1-p));
+   g0+=res;g1+=res*x;h00+=w;h01+=w*x;h11+=w*x*x;}
+  var det=h00*h11-h01*h01;if(Math.abs(det)<1e-14)break;
+  var da=(h11*g0-h01*g1)/det,db=(-h01*g0+h00*g1)/det;
+  // step-halving: Fisher scoring can overshoot (esp. probit tails); accept only logLik improvements
+  var ll0=logLik(data,link,a,b),step=1;
+  while(step>1e-6&&logLik(data,link,a+step*da,b+step*db)<ll0-1e-12)step/=2;
+  a+=step*da;b+=step*db;
+  cov=[[h11/det,-h01/det],[-h01/det,h00/det]];
+  if(step*(Math.abs(da)+Math.abs(db))<1e-11)break;
+ }
+ // refresh covariance at final estimate
+ var H00=0,H01=0,H11=0;
+ for(var k=0;k<data.length;k++){var dd=data[k],xx=Math.log10(dd.dose),ee=a+b*xx,
+  pp=Math.min(1-1e-10,Math.max(1e-10,linkInv(ee,link))),dp2=linkDeriv(ee,link),
+  ww=dd.n*dp2*dp2/(pp*(1-pp));H00+=ww;H01+=ww*xx;H11+=ww*xx*xx;}
+ var det2=H00*H11-H01*H01;if(Math.abs(det2)>1e-14)cov=[[H11/det2,-H01/det2],[-H01/det2,H00/det2]];
+ var dev=0;for(var j=0;j<data.length;j++){var dd=data[j],mu=dd.n*linkInv(a+b*Math.log10(dd.dose),link);mu=Math.min(dd.n-1e-9,Math.max(1e-9,mu));
+  if(dd.y>0)dev+=dd.y*Math.log(dd.y/mu);if(dd.y<dd.n)dev+=(dd.n-dd.y)*Math.log((dd.n-dd.y)/(dd.n-mu));}
+ return{a:a,b:b,cov:cov,deviance:2*dev,iterations:iter,link:link};
+}
+function ldEstimate(fit,p){ // dose + delta-method SE on log10 scale
+ var e=etaFor(p,fit.link),x=(e-fit.a)/fit.b;
+ var gx=[-1/fit.b,-x/fit.b]; // dx/da, dx/db
+ var v=gx[0]*gx[0]*fit.cov[0][0]+2*gx[0]*gx[1]*fit.cov[0][1]+gx[1]*gx[1]*fit.cov[1][1];
+ var se=Math.sqrt(Math.max(0,v));
+ return{dose:Math.pow(10,x),log10:x,seLog10:se,lo:Math.pow(10,x-1.96*se),hi:Math.pow(10,x+1.96*se)};
+}
+function predict(fit,dose){return linkInv(fit.a+fit.b*Math.log10(dose),fit.link)}
+function predictBand(fit,dose){var x=Math.log10(dose),eta=fit.a+fit.b*x;
+ var v=fit.cov[0][0]+2*x*fit.cov[0][1]+x*x*fit.cov[1][1],se=Math.sqrt(Math.max(0,v));
+ return{p:linkInv(eta,fit.link),lo:linkInv(eta-1.96*se,fit.link),hi:linkInv(eta+1.96*se,fit.link),seEta:se};}
+var SPECIES=[{name:"物種甲",factor:0.5,slopeMul:1.15},{name:"物種乙",factor:1,slopeMul:1},{name:"物種丙",factor:2.5,slopeMul:0.8}];
+function generateData(trueLD50,trueSlope,n,seed){
+ var rng=mulberry32(seed),all=[];
+ SPECIES.forEach(function(sp,si){
+  var ld=trueLD50*sp.factor,sl=trueSlope*sp.slopeMul,rows=[];
+  for(var i=0;i<8;i++){var dose=ld*Math.pow(2,i-3.5)/2; // geometric grid around LD50
+   var p=normCdf(sl*(Math.log10(dose)-Math.log10(ld))),y=0;
+   for(var k=0;k<n;k++)if(rng()<p)y++;
+   rows.push({dose:dose,n:n,y:y,trueP:p});}
+  all.push({species:sp.name,trueLD50:ld,trueSlope:sl,data:rows});});
+ return all;
+}
+var state={datasets:null,fits:null};
+function $(id){return document.getElementById(id)}
+function fmt(x,d){return x.toFixed(d===undefined?2:d)}
+function run(){
+ var link=$("link").value,si=+$("species").value,ld50=+$("ld50").value,slope=+$("slope").value,n=+$("n").value,seed=+$("seed").value;
+ $("ld50v").textContent=ld50;$("slopev").textContent=slope;$("nv").textContent=n;$("seedv").textContent=seed;
+ state.datasets=generateData(ld50,slope,n,seed);
+ state.fits=state.datasets.map(function(d){return fitGLM(d.data,link)});
+ var fit=state.fits[si],ds=state.datasets[si];
+ var e50=ldEstimate(fit,0.5),e10=ldEstimate(fit,0.1),e90=ldEstimate(fit,0.9);
+ var ref=ldEstimate(state.fits[1],0.5).dose;
+ $("sLD50").textContent=fmt(e50.dose,1);$("sCI").textContent=fmt(e50.lo,1)+" – "+fmt(e50.hi,1);
+ $("sSlope").textContent=fmt(fit.b);$("sLD1090").textContent=fmt(e10.dose,1)+" / "+fmt(e90.dose,1);
+ $("sDev").textContent=fmt(fit.deviance,1);$("sRel").textContent=fmt(ref/e50.dose)+"×";
+ var html="<table><tr><th>物種</th><th>真實 LD50</th><th>估計 LD50</th><th>95% CI</th><th>斜率 b</th><th>相對敏感度</th></tr>";
+ state.datasets.forEach(function(d,i){var e=ldEstimate(state.fits[i],0.5);
+  html+="<tr><td>"+d.species+"</td><td>"+fmt(d.trueLD50,1)+"</td><td>"+fmt(e.dose,1)+"</td><td>"+fmt(e.lo,1)+"–"+fmt(e.hi,1)+"</td><td>"+fmt(state.fits[i].b)+"</td><td>"+fmt(ref/e.dose)+"×</td></tr>";});
+ $("tbl").innerHTML=html+"</table>";
+ $("interp").textContent="解讀："+ds.species+"估計 LD50 = "+fmt(e50.dose,1)+" mg/kg（真實值 "+fmt(ds.trueLD50,1)+"），斜率越陡代表個體耐受量分布越窄、劑量稍增死亡率即急升。樣本數越大 CI 越窄；probit 與 logit 在中段幾乎重合，但在 LD1／LD99 等尾端外推差異顯著——切換連結函數比較 LD10/LD90 即可見。";
+ draw(ds,fit);
+}
+function draw(ds,fit){
+ var cv=$("cv");if(!cv||!cv.getContext)return;var ctx;try{ctx=cv.getContext("2d")}catch(e){return}if(!ctx)return;
+ var W=cv.width,H=cv.height,L=56,R=16,T=18,B=46;ctx.clearRect(0,0,W,H);
+ var doses=ds.data.map(function(d){return d.dose}),x0=Math.log10(Math.min.apply(null,doses))-0.7,x1=Math.log10(Math.max.apply(null,doses))+0.7;
+ function X(lx){return L+(lx-x0)/(x1-x0)*(W-L-R)}function Y(p){return T+(1-p)*(H-T-B)}
+ ctx.strokeStyle="#33475e";ctx.fillStyle="#9fb2c4";ctx.font="12px sans-serif";
+ for(var p=0;p<=1.001;p+=0.25){ctx.beginPath();ctx.moveTo(L,Y(p));ctx.lineTo(W-R,Y(p));ctx.stroke();ctx.fillText(Math.round(p*100)+"%",14,Y(p)+4)}
+ for(var lx=Math.ceil(x0);lx<=x1;lx++){ctx.fillText(Math.pow(10,lx).toString(),X(lx)-8,H-24)}
+ ctx.fillText("劑量 (mg/kg, log 尺度)",W/2-60,H-6);ctx.fillText("死亡率",8,14);
+ // band
+ ctx.beginPath();var i,lx,bd;
+ for(i=0;i<=100;i++){lx=x0+(x1-x0)*i/100;bd=predictBand(fit,Math.pow(10,lx));i?ctx.lineTo(X(lx),Y(bd.hi)):ctx.moveTo(X(lx),Y(bd.hi))}
+ for(i=100;i>=0;i--){lx=x0+(x1-x0)*i/100;bd=predictBand(fit,Math.pow(10,lx));ctx.lineTo(X(lx),Y(bd.lo))}
+ ctx.closePath();ctx.fillStyle="rgba(255,180,84,.22)";ctx.fill();
+ ctx.beginPath();for(i=0;i<=100;i++){lx=x0+(x1-x0)*i/100;var pp=predict(fit,Math.pow(10,lx));i?ctx.lineTo(X(lx),Y(pp)):ctx.moveTo(X(lx),Y(pp))}
+ ctx.strokeStyle="#ffb454";ctx.lineWidth=2.5;ctx.stroke();
+ var e50=ldEstimate(fit,0.5);ctx.strokeStyle="#7fd4ff";ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(X(e50.log10),Y(0));ctx.lineTo(X(e50.log10),Y(0.5));ctx.lineTo(L,Y(0.5));ctx.stroke();ctx.setLineDash([]);
+ ctx.fillStyle="#7fd4ff";ctx.fillText("LD50="+fmt(e50.dose,1),X(e50.log10)+6,Y(0.5)-8);
+ ds.data.forEach(function(d){var r=4+Math.sqrt(d.n);ctx.beginPath();ctx.arc(X(Math.log10(d.dose)),Y(d.y/d.n),r,0,7);ctx.fillStyle="rgba(127,212,255,.85)";ctx.fill();ctx.strokeStyle="#0b121a";ctx.stroke()});
+}
+["link","species","ld50","slope","n","seed"].forEach(function(id){$(id).addEventListener("input",run);$(id).addEventListener("change",run)});
+$("run").addEventListener("click",run);run();
+window.__app={normCdf:normCdf,normInv:normInv,normPdf:normPdf,fitGLM:fitGLM,ldEstimate:ldEstimate,predict:predict,predictBand:predictBand,generateData:generateData,state:state,SPECIES:SPECIES};
+</script></body></html>
